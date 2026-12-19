@@ -10,10 +10,11 @@ import {
   StarIcon,
 } from '../components/Icons.jsx'
 import StarRating from '../components/StarRating.jsx'
-import { ORDER_STATUS, grainInfo } from '../lib/constants.js'
+import { ORDER_STATUS, grainInfo, sellerDisplayName } from '../lib/constants.js'
 import { formatDate, formatKES, formatQty } from '../lib/format.js'
-import { DEMO_BUYER_ID } from '../lib/mockData.js'
-import { actions, findListing, findProfile, useStore } from '../lib/store.js'
+import { ErrorCard, LoadingCard } from '../components/AsyncState.jsx'
+import { useAuth } from '../lib/auth.jsx'
+import { findListing, findProfile, useActions, useStore } from '../lib/data.jsx'
 
 function EscrowRows({ order }) {
   return (
@@ -46,18 +47,20 @@ function EscrowRows({ order }) {
 }
 
 function RatingPrompt({ order, sellerName }) {
+  const actions = useActions()
   const [hovered, setHovered] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  const rate = (stars) => {
+  const rate = async (stars) => {
     if (busy) return
     setBusy(true)
     setError('')
     try {
-      actions.rateOrder(order.id, stars)
+      await actions.rateOrder(order.id, stars)
     } catch (err) {
-      setError(err.message || 'Could not save your rating.')
+      setError(err?.message || 'Could not save your rating.')
+    } finally {
       setBusy(false)
     }
   }
@@ -98,6 +101,7 @@ function RatingPrompt({ order, sellerName }) {
 }
 
 function OrderCard({ order, listing, seller, rating }) {
+  const actions = useActions()
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
 
@@ -106,14 +110,14 @@ function OrderCard({ order, listing, seller, rating }) {
   const grain = grainInfo(listing.grain_type)
   const statusMeta = ORDER_STATUS[order.status] || ORDER_STATUS.pending_deposit
 
-  const run = (key, fn) => {
+  const run = async (key, fn) => {
     if (busy) return
     setBusy(key)
     setError('')
     try {
-      fn()
+      await fn()
     } catch (err) {
-      setError(err.message || 'Something went wrong. Please try again.')
+      setError(err?.message || 'Something went wrong. Please try again.')
     } finally {
       setBusy('')
     }
@@ -121,7 +125,7 @@ function OrderCard({ order, listing, seller, rating }) {
 
   const handleConfirmDelivery = () => {
     const ok = window.confirm(
-      `Confirm you have received ${formatQty(order.quantity_kg)} kg of ${grain.label} from ${seller.shop_name}?`,
+      `Confirm you have received ${formatQty(order.quantity_kg)} kg of ${grain.label} from ${sellerDisplayName(seller)}?`,
     )
     if (!ok) return
     run('deliver', () => actions.confirmDelivery(order.id))
@@ -159,7 +163,7 @@ function OrderCard({ order, listing, seller, rating }) {
               {formatQty(order.quantity_kg)} kg × {formatKES(listing.price_per_kg)}/kg
             </p>
             <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-slate-500">
-              <span className="font-bold text-brand-800">{seller.shop_name}</span>
+              <span className="font-bold text-brand-800">{sellerDisplayName(seller)}</span>
               <span className="inline-flex items-center gap-0.5">
                 <MapPinIcon className="h-3.5 w-3.5 text-brand-600" />
                 {listing.location}
@@ -243,7 +247,7 @@ function OrderCard({ order, listing, seller, rating }) {
               </span>
               <p className="text-xs leading-relaxed sm:text-sm">
                 <strong>Delivered!</strong> {formatKES(order.farmer_payout_kes)} payout
-                released to {seller.shop_name}.
+                released to {sellerDisplayName(seller)}.
               </p>
             </div>
 
@@ -253,7 +257,7 @@ function OrderCard({ order, listing, seller, rating }) {
                   <StarRating value={rating.stars} size="lg" />
                 </div>
                 <p className="mt-2 text-sm font-bold text-brand-900">
-                  You rated {seller.shop_name} {rating.stars} star{rating.stars > 1 ? 's' : ''}.
+                  You rated {sellerDisplayName(seller)} {rating.stars} star{rating.stars > 1 ? 's' : ''}.
                   Asante!
                 </p>
                 <p className="mt-0.5 text-xs text-slate-500">
@@ -261,7 +265,7 @@ function OrderCard({ order, listing, seller, rating }) {
                 </p>
               </div>
             ) : (
-              <RatingPrompt order={order} sellerName={seller.shop_name} />
+              <RatingPrompt order={order} sellerName={sellerDisplayName(seller)} />
             )}
           </div>
         )}
@@ -284,16 +288,38 @@ function OrderCard({ order, listing, seller, rating }) {
 
 export default function MyOrders() {
   const state = useStore()
+  const auth = useAuth()
+  const actions = useActions()
+  const currentUserId = auth.user?.id || null
 
   const orders = [...state.orders].sort(
     (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
   )
 
-  const handleReset = () => {
+  const handleReset = async () => {
     const ok = window.confirm(
       'Reset all demo data? This clears orders, new listings and ratings, and restores the 8 sample listings.',
     )
-    if (ok) actions.resetDemo()
+    if (!ok) return
+    try {
+      await actions.resetDemo()
+    } catch (err) {
+      window.alert(err?.message || 'Could not reset the demo data.')
+    }
+  }
+
+  if (state.loading) {
+    return <LoadingCard label="Loading your orders..." />
+  }
+
+  if (state.error) {
+    return (
+      <ErrorCard
+        message={state.error}
+        onRetry={() => state.refresh()}
+        title="Could not load your orders"
+      />
+    )
   }
 
   return (
@@ -331,10 +357,9 @@ export default function MyOrders() {
           {orders.map((order) => {
             const listing = findListing(state, order.listing_id)
             const seller = listing ? findProfile(state, listing.seller_id) : null
-            // Phase 2: replace DEMO_BUYER_ID with the authenticated Supabase user id.
             const rating =
               state.ratings.find(
-                (item) => item.order_id === order.id && item.rater_id === DEMO_BUYER_ID,
+                (item) => item.order_id === order.id && item.rater_id === currentUserId,
               ) || null
             return (
               <OrderCard
@@ -349,15 +374,24 @@ export default function MyOrders() {
         </div>
       )}
 
-      <div className="mt-6 text-center">
-        <button type="button" onClick={handleReset} className="btn-ghost mx-auto">
-          <RefreshIcon className="h-4 w-4" />
-          Reset demo data
-        </button>
-        <p className="mt-1 text-xs text-slate-500">
-          Demo data is saved only on this device. No real money moves.
-        </p>
-      </div>
+      {auth.configured ? (
+        <div className="mt-6 text-center">
+          <p className="text-xs leading-relaxed text-slate-500">
+            Orders are saved to your Supabase account. Payments are still simulated — no
+            real money moves.
+          </p>
+        </div>
+      ) : (
+        <div className="mt-6 text-center">
+          <button type="button" onClick={handleReset} className="btn-ghost mx-auto">
+            <RefreshIcon className="h-4 w-4" />
+            Reset demo data
+          </button>
+          <p className="mt-1 text-xs text-slate-500">
+            Demo data is saved only on this device. No real money moves.
+          </p>
+        </div>
+      )}
     </div>
   )
 }

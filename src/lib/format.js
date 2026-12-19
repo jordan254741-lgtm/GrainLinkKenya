@@ -40,6 +40,13 @@ export function normaliseKenyanPhone(raw) {
   return null
 }
 
+/** Normalise a valid Kenyan number to local 07... / 01... format. */
+export function toLocalKenyanPhone(raw) {
+  const normalised = normaliseKenyanPhone(raw)
+  if (!normalised) return ''
+  return normalised.startsWith('254') ? `0${normalised.slice(3)}` : normalised
+}
+
 export function maskPhone(raw) {
   const normalised = normaliseKenyanPhone(raw)
   if (!normalised) return String(raw || '')

@@ -1,9 +1,15 @@
 import { useMemo, useState } from 'react'
 import ListingCard from '../components/ListingCard.jsx'
+import { ErrorCard, LoadingCard } from '../components/AsyncState.jsx'
 import { CloseIcon, SearchIcon } from '../components/Icons.jsx'
-import { GRAIN_OPTIONS, LOCATIONS, grainInfo } from '../lib/constants.js'
+import {
+  GRAIN_OPTIONS,
+  LOCATIONS,
+  grainInfo,
+  sellerDisplayName,
+} from '../lib/constants.js'
 import { average7DayPrice } from '../lib/pricing.js'
-import { useStore } from '../lib/store.js'
+import { useStore } from '../lib/data.jsx'
 
 export default function Marketplace() {
   const state = useStore()
@@ -37,7 +43,7 @@ export default function Marketplace() {
         grain.swahili,
         grain.value.replace('_', ' '),
         listing.location,
-        seller?.shop_name || '',
+        sellerDisplayName(seller),
       ]
         .join(' ')
         .toLowerCase()
@@ -51,6 +57,20 @@ export default function Marketplace() {
     setQuery('')
     setGrainFilter('all')
     setLocationFilter('all')
+  }
+
+  if (state.loading) {
+    return <LoadingCard label="Loading fresh listings..." />
+  }
+
+  if (state.error) {
+    return (
+      <ErrorCard
+        message={state.error}
+        onRetry={() => state.refresh()}
+        title="Could not load the market"
+      />
+    )
   }
 
   return (

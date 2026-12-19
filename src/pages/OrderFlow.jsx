@@ -8,10 +8,25 @@ import {
   PhoneIcon,
   ShieldIcon,
 } from '../components/Icons.jsx'
-import { grainInfo } from '../lib/constants.js'
-import { formatKES, formatQty, maskPhone, normaliseKenyanPhone } from '../lib/format.js'
+import { ErrorCard, LoadingCard } from '../components/AsyncState.jsx'
+import { grainInfo, sellerDisplayName } from '../lib/constants.js'
+import {
+  formatKES,
+  formatQty,
+  maskPhone,
+  normaliseKenyanPhone,
+  toLocalKenyanPhone,
+} from '../lib/format.js'
 import { calculateOrderTotals } from '../lib/pricing.js'
-import { actions, findListing, findProfile, useStore } from '../lib/store.js'
+import { useAuth } from '../lib/auth.jsx'
+import { findListing, findProfile, useActions, useStore } from '../lib/data.jsx'
+
+function displayPhone(raw) {
+  const local = toLocalKenyanPhone(raw)
+  if (!local) return ''
+  if (local.length === 10) return `${local.slice(0, 4)} ${local.slice(4, 7)} ${local.slice(7)}`
+  return local
+}
 
 function BreakdownRow({ label, value, tone = 'default', hint }) {
   const valueTone =
@@ -46,15 +61,18 @@ export default function OrderFlow() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const state = useStore()
+  const actions = useActions()
+  const auth = useAuth()
 
   const listing = findListing(state, listingId)
   const seller = listing ? findProfile(state, listing.seller_id) : null
 
   const [step, setStep] = useState('review')
   const [order, setOrder] = useState(null)
-  const [phone, setPhone] = useState('0712 345 678')
+  const [phone, setPhone] = useState(() => displayPhone(auth.profile?.phone) || '0712 345 678')
   const [phoneError, setPhoneError] = useState('')
   const [error, setError] = useState('')
+  const [sending, setSending] = useState(false)
   const [paying, setPaying] = useState(false)
   const timerRef = useRef(null)
 
@@ -64,6 +82,20 @@ export default function OrderFlow() {
     },
     [],
   )
+
+  if (state.loading) {
+    return <LoadingCard label="Loading order..." />
+  }
+
+  if (state.error) {
+    return (
+      <ErrorCard
+        message={state.error}
+        onRetry={() => state.refresh()}
+        title="Could not load checkout"
+      />
+    )
+  }
 
   if (!listing || !seller) {
     return (
@@ -115,7 +147,8 @@ export default function OrderFlow() {
     : calculateOrderTotals(quantity, listing.price_per_kg)
   const balanceOnDelivery = totals.total_kes - totals.deposit_kes
 
-  const handleSendStk = () => {
+  const handleSendStk = async () => {
+    if (sending) return
     const normalised = normaliseKenyanPhone(phone)
     if (!normalised) {
       setPhoneError('Enter a valid M-Pesa number, e.g. 0712 345 678.')
@@ -123,12 +156,15 @@ export default function OrderFlow() {
     }
     setPhoneError('')
     setError('')
+    setSending(true)
     try {
-      const created = actions.createOrder({ listingId: listing.id, quantityKg: quantity })
+      const created = await actions.createOrder({ listingId: listing.id, quantityKg: quantity })
       setOrder(created)
       setStep('stk')
     } catch (err) {
-      setError(err.message || 'Could not create the order. Please try again.')
+      setError(err?.message || 'Could not create the order. Please try again.')
+    } finally {
+      setSending(false)
     }
   }
 
@@ -137,26 +173,29 @@ export default function OrderFlow() {
     setPaying(true)
     setError('')
 
-    // TODO (Phase 2): Replace this timer with a real Daraja Sandbox STK Push
-    // request and confirm the order only after the M-Pesa callback succeeds.
-    // Phase 1 is intentionally a mock: no network call, no real money moves.
-    timerRef.current = setTimeout(() => {
+    // TODO (Phase 3 — Daraja Sandbox):
+    // Replace this mock confirmation with a real Safaricom Daraja Sandbox STK Push.
+    // 1. Call a Supabase Edge Function (never expose Daraja keys/passkey in the app).
+    // 2. Edge Function posts to /mpesa/stkpush/v1/processrequest with the order ref.
+    // 3. Only mark orders.status = 'confirmed' after the verified M-Pesa callback.
+    // Phase 2 is intentionally a mock: no network call, no real money moves.
+    timerRef.current = setTimeout(async () => {
       try {
-        const updated = actions.simulateDeposit(order.id)
+        const updated = await actions.simulateDeposit(order.id)
         setOrder(updated)
         setStep('success')
       } catch (err) {
-        setError(err.message || 'Payment simulation failed. Please try again.')
+        setError(err?.message || 'Payment simulation failed. Please try again.')
       } finally {
         setPaying(false)
       }
     }, 900)
   }
 
-  const handleCancel = () => {
+  const handleCancel = async () => {
     if (order) {
       try {
-        actions.cancelOrder(order.id)
+        await actions.cancelOrder(order.id)
       } catch {
         // Order already confirmed elsewhere; just leave the page.
       }
@@ -196,7 +235,7 @@ export default function OrderFlow() {
               <h2 className="text-lg font-extrabold leading-tight text-brand-900">
                 {grain.label}
               </h2>
-              <p className="truncate text-sm text-slate-600">{seller.shop_name}</p>
+              <p className="truncate text-sm text-slate-600">{sellerDisplayName(seller)}</p>
               <p className="mt-0.5 flex items-center gap-1 text-xs font-medium text-slate-500">
                 <MapPinIcon className="h-3.5 w-3.5 text-brand-600" />
                 {listing.location}
@@ -300,16 +339,33 @@ export default function OrderFlow() {
             </p>
           )}
 
-          <button type="button" onClick={handleSendStk} className="btn-primary mt-4 w-full">
-            <PhoneIcon className="h-5 w-5" />
-            Continue to M-Pesa
+          <button
+            type="button"
+            onClick={handleSendStk}
+            disabled={sending}
+            className="btn-primary mt-4 w-full"
+          >
+            {sending ? (
+              <>
+                <span
+                  className="h-5 w-5 animate-spin rounded-full border-2 border-white/40 border-t-white"
+                  aria-hidden="true"
+                />
+                Creating order...
+              </>
+            ) : (
+              <>
+                <PhoneIcon className="h-5 w-5" />
+                Continue to M-Pesa
+              </>
+            )}
           </button>
 
           <div className="mt-3 flex items-start gap-2 rounded-xl bg-harvest-50 p-3 text-xs leading-relaxed text-harvest-700">
             <InfoIcon className="mt-0.5 h-4 w-4 shrink-0" />
             <p>
               <strong>Mock payment:</strong> no real M-Pesa request is sent and no money
-              moves. Real Daraja Sandbox STK Push is a Phase 2 TODO.
+              moves. Real Daraja Sandbox STK Push is a Phase 3 TODO.
             </p>
           </div>
         </section>
@@ -408,6 +464,11 @@ export default function OrderFlow() {
           >
             Cancel Order
           </button>
+          <p className="mt-2 text-center text-xs text-slate-500">
+            {auth.configured
+              ? 'Order saved to Supabase. No real money moves yet.'
+              : 'Order saved on this device only. No real money moves.'}
+          </p>
         </section>
 
         <div className="mt-4 flex items-start gap-2 rounded-2xl border border-harvest-200 bg-harvest-50 p-3.5 text-xs leading-relaxed text-harvest-700">
@@ -416,7 +477,7 @@ export default function OrderFlow() {
             <strong>Mock screen:</strong> nothing is sent to Safaricom and no money moves.
             This creates order <span className="font-mono font-bold">{order.reference_code}</span>{' '}
             for {formatQty(order.quantity_kg)} kg of {grain.label}. Real Daraja Sandbox STK
-            Push is a Phase 2 TODO.
+            Push is a Phase 3 TODO.
           </p>
         </div>
       </div>
@@ -436,7 +497,7 @@ export default function OrderFlow() {
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             Order <span className="font-mono font-bold text-brand-800">{order.reference_code}</span>{' '}
-            is confirmed. {seller.shop_name} is preparing your {grain.label.toLowerCase()}.
+            is confirmed. {sellerDisplayName(seller)} is preparing your {grain.label.toLowerCase()}.
           </p>
 
           <div className="mt-5 rounded-xl bg-canvas p-4 text-left">

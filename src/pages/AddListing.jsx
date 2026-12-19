@@ -1,9 +1,15 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ArrowLeftIcon, InfoIcon } from '../components/Icons.jsx'
-import { GRAIN_OPTIONS, LOCATIONS, grainInfo } from '../lib/constants.js'
+import {
+  GRAIN_OPTIONS,
+  LOCATIONS,
+  grainInfo,
+  sellerDisplayName,
+} from '../lib/constants.js'
 import { formatQty } from '../lib/format.js'
-import { actions } from '../lib/store.js'
+import { useAuth } from '../lib/auth.jsx'
+import { useActions } from '../lib/data.jsx'
 
 const EMPTY_FORM = {
   name: '',
@@ -24,9 +30,19 @@ function FieldError({ id, message }) {
 
 export default function AddListing() {
   const navigate = useNavigate()
-  const [form, setForm] = useState(EMPTY_FORM)
+  const auth = useAuth()
+  const actions = useActions()
+  const profileName = sellerDisplayName(auth.profile)
+  const [form, setForm] = useState(() => ({
+    ...EMPTY_FORM,
+    name: profileName === 'GrainLink farmer' ? '' : profileName,
+  }))
   const [errors, setErrors] = useState({})
   const [submitError, setSubmitError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  const canSell =
+    !auth.configured || ['seller', 'admin'].includes(auth.profile?.role)
 
   const update = (field) => (event) => {
     setForm((prev) => ({ ...prev, [field]: event.target.value }))
@@ -36,7 +52,9 @@ export default function AddListing() {
 
   const validate = () => {
     const next = {}
-    if (!form.name.trim()) next.name = 'Please enter your name or shop name.'
+    if (!auth.configured && !form.name.trim()) {
+      next.name = 'Please enter your name or shop name.'
+    }
     if (!grainInfo(form.grain_type) || !GRAIN_OPTIONS.some((g) => g.value === form.grain_type)) {
       next.grain_type = 'Please choose a grain type.'
     }
@@ -52,15 +70,18 @@ export default function AddListing() {
     return next
   }
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault()
+    if (submitting) return
     const nextErrors = validate()
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0) return
 
+    setSubmitting(true)
+    setSubmitError('')
     try {
-      const listing = actions.addListing({
-        name: form.name,
+      const listing = await actions.addListing({
+        name: auth.configured ? profileName : form.name,
         grain_type: form.grain_type,
         quantity_kg: Number(form.quantity_kg),
         price_per_kg: Number(form.price_per_kg),
@@ -68,10 +89,13 @@ export default function AddListing() {
       })
       navigate(`/listing/${listing.id}`, { state: { justAdded: true } })
     } catch (err) {
-      setSubmitError(err.message || 'Could not add the listing. Please try again.')
+      setSubmitError(err?.message || 'Could not add the listing. Please try again.')
+    } finally {
+      setSubmitting(false)
     }
   }
 
+  const previewName = auth.configured ? profileName : form.name.trim()
   const previewGrain = GRAIN_OPTIONS.find((g) => g.value === form.grain_type)?.label
   const previewQty = form.quantity_kg && Number(form.quantity_kg) > 0 ? formatQty(form.quantity_kg) : ''
   const previewPrice =
@@ -89,32 +113,68 @@ export default function AddListing() {
 
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-2xl font-extrabold tracking-tight text-brand-900">Add Listing</h1>
-        <span className="pill bg-harvest-100 text-harvest-700">Seller simulation</span>
+        <span className="pill bg-harvest-100 text-harvest-700">
+          {auth.configured ? 'Seller listing' : 'Seller simulation'}
+        </span>
       </div>
       <p className="mt-1 text-sm leading-relaxed text-slate-600">
-        Sell your grain in one minute. For the MVP this form replaces the WhatsApp bot —
-        it uses the same 5 details farmers will send on WhatsApp.
+        Sell your grain in one minute. This form uses the same 5 details farmers will send
+        on WhatsApp in Phase 3.
       </p>
 
+      {!canSell && (
+        <section className="card mt-4 p-5 text-center">
+          <span className="text-3xl" aria-hidden="true">
+            🧑‍🌾
+          </span>
+          <h2 className="mt-2 text-lg font-extrabold text-brand-900">
+            Switch to a seller account to post grain
+          </h2>
+          <p className="mx-auto mt-1 max-w-sm text-sm leading-relaxed text-slate-600">
+            You are signed in as a buyer. Open your profile, change your role to{' '}
+            <strong>Seller</strong>, then come back here to list your harvest.
+          </p>
+          <Link to="/profile-setup" className="btn-primary mt-4 w-full xs:w-auto">
+            Update my profile
+          </Link>
+        </section>
+      )}
+
       {/* Form */}
-      <form onSubmit={handleSubmit} noValidate className="card mt-4 p-5">
-        <div>
-          <label htmlFor="name" className="label">
-            Name <span className="font-medium text-slate-500">(Jina / shop)</span>
-          </label>
-          <input
-            id="name"
-            type="text"
-            value={form.name}
-            onChange={update('name')}
-            placeholder="e.g. Wanjiku Grain Store"
-            autoComplete="name"
-            className={`input ${errors.name ? 'border-red-400' : ''}`}
-            aria-invalid={Boolean(errors.name)}
-            aria-describedby={errors.name ? 'name-error' : undefined}
-          />
-          <FieldError id="name-error" message={errors.name} />
-        </div>
+      <form
+        onSubmit={handleSubmit}
+        noValidate
+        className={`card mt-4 p-5 ${canSell ? '' : 'hidden'}`}
+      >
+        {auth.configured ? (
+          <div className="mb-4 rounded-xl bg-brand-50 p-3.5">
+            <p className="text-[11px] font-bold uppercase tracking-wide text-brand-700">
+              Listing as
+            </p>
+            <p className="mt-0.5 text-sm font-extrabold text-brand-900">{profileName}</p>
+            {auth.user?.email && (
+              <p className="truncate text-xs text-slate-500">{auth.user.email}</p>
+            )}
+          </div>
+        ) : (
+          <div>
+            <label htmlFor="name" className="label">
+              Name <span className="font-medium text-slate-500">(Jina / shop)</span>
+            </label>
+            <input
+              id="name"
+              type="text"
+              value={form.name}
+              onChange={update('name')}
+              placeholder="e.g. Wanjiku Grain Store"
+              autoComplete="name"
+              className={`input ${errors.name ? 'border-red-400' : ''}`}
+              aria-invalid={Boolean(errors.name)}
+              aria-describedby={errors.name ? 'name-error' : undefined}
+            />
+            <FieldError id="name-error" message={errors.name} />
+          </div>
+        )}
 
         <div className="mt-4">
           <label htmlFor="grain_type" className="label">
@@ -222,11 +282,23 @@ export default function AddListing() {
           </p>
         )}
 
-        <button type="submit" className="btn-primary mt-5 w-full">
-          Add My Grain
+        <button type="submit" disabled={submitting} className="btn-primary mt-5 w-full">
+          {submitting ? (
+            <>
+              <span
+                className="h-5 w-5 animate-spin rounded-full border-2 border-white/40 border-t-white"
+                aria-hidden="true"
+              />
+              Adding listing...
+            </>
+          ) : (
+            'Add My Grain'
+          )}
         </button>
         <p className="mt-2 text-center text-xs text-slate-500">
-          Your listing appears in the market right away. Demo only — no account needed yet.
+          {auth.configured
+            ? 'Your listing is saved to Supabase and appears in the market right away.'
+            : 'Your listing appears in the market right away. Demo only — saved on this device.'}
         </p>
       </form>
 
@@ -234,11 +306,11 @@ export default function AddListing() {
       <section className="card mt-4 p-5">
         <div className="flex items-center gap-2">
           <span className="pill bg-brand-100 text-brand-800">WhatsApp format</span>
-          <h2 className="text-sm font-extrabold text-brand-900">Phase 2 preview</h2>
+          <h2 className="text-sm font-extrabold text-brand-900">Phase 3 preview</h2>
         </div>
         <div className="mt-3 rounded-2xl rounded-tl-sm bg-[#DCF8C6] p-4 text-sm leading-relaxed text-brand-900 shadow-sm">
           <p className="font-extrabold">*GrainLink Listing*</p>
-          <p>Name: {form.name.trim() || '—'}</p>
+          <p>Name: {previewName || '—'}</p>
           <p>Grain: {previewGrain || '—'}</p>
           <p>Qty: {previewQty ? `${previewQty} kg` : '—'}</p>
           <p>Price: {previewPrice ? `KES ${previewPrice} per kg` : '—'}</p>
@@ -247,7 +319,7 @@ export default function AddListing() {
         <div className="mt-3 flex items-start gap-2 rounded-xl bg-canvas p-3 text-xs leading-relaxed text-slate-600">
           <InfoIcon className="mt-0.5 h-4 w-4 shrink-0 text-brand-700" />
           <p>
-            Phase 2 TODO: farmers will send this exact message to the GrainLink WhatsApp
+            Phase 3 TODO: farmers will send this exact message to the GrainLink WhatsApp
             bot (Africa’s Talking), which will create the listing automatically.
           </p>
         </div>

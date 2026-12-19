@@ -9,7 +9,19 @@ export const GRAIN_OPTIONS = [
 
 export const GRAIN_BY_VALUE = Object.fromEntries(GRAIN_OPTIONS.map((g) => [g.value, g]))
 
-export const LOCATIONS = ['Meru', 'Narok', 'Mwea', 'Nyeri']
+export const LOCATIONS = ['Meru', 'Narok', 'Mwea', 'Nyeri', 'Karatina']
+
+export const PROFILE_LOCATIONS = ['Nyeri', 'Karatina', 'Meru', 'Narok', 'Mwea']
+
+/** Name shown for a seller/buyer profile across the app. */
+export function sellerDisplayName(profile) {
+  if (!profile) return 'GrainLink farmer'
+  return (
+    String(profile.shop_name || '').trim() ||
+    String(profile.full_name || '').trim() ||
+    'GrainLink farmer'
+  )
+}
 
 export const ORDER_STATUS = {
   pending_deposit: {

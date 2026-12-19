@@ -4,17 +4,12 @@ import { calculateOrderTotals } from './pricing.js'
 import { GRAIN_BY_VALUE, LOCATIONS } from './constants.js'
 
 /**
- * Phase 1 data layer — MOCK MODE.
+ * Mock data engine (fallback mode).
  *
- * State lives in localStorage so the demo survives page reloads without a
- * backend. Every function here maps 1:1 to a Supabase table/query so Phase 2
- * can swap the implementation without touching the pages:
- *   profiles  -> supabase.from('profiles')
- *   listings  -> supabase.from('listings')
- *   orders    -> supabase.from('orders')
- *   ratings   -> supabase.from('ratings')
- *
- * TODO (Phase 2): replace these actions with Supabase queries + Auth.
+ * Used automatically when VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are not
+ * set, so the Phase 1 demo flow keeps working with zero keys or backend.
+ * The live Supabase data layer lives in src/lib/data.jsx and exposes the same
+ * async action API to the pages.
  */
 
 const STORAGE_KEY = 'grainlink-ke-mock-v1'
@@ -99,7 +94,7 @@ function getState() {
   return state
 }
 
-export function useStore() {
+export function useMockStore() {
   return useSyncExternalStore(subscribe, getState, getState)
 }
 
@@ -144,6 +139,7 @@ function addListing(input) {
   // mirroring how the WhatsApp bot will onboard farmers in Phase 2.
   const sellerProfile = {
     id: sellerId,
+    full_name: name,
     phone: '',
     role: 'seller',
     shop_name: name,
@@ -324,7 +320,7 @@ function resetDemo() {
   setState(createSeedData())
 }
 
-export const actions = {
+export const mockActions = {
   addListing,
   createOrder,
   simulateDeposit,

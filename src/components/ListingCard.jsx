@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { ChevronRightIcon, MapPinIcon } from './Icons.jsx'
 import StarRating from './StarRating.jsx'
 import PriceVsAverage from './PriceVsAverage.jsx'
-import { grainInfo } from '../lib/constants.js'
+import { grainInfo, sellerDisplayName } from '../lib/constants.js'
 import { formatKES, formatQty } from '../lib/format.js'
 
 export default function ListingCard({ listing, seller, average }) {
@@ -56,7 +56,7 @@ export default function ListingCard({ listing, seller, average }) {
       <div className="mt-4 flex items-center justify-between gap-3 border-t border-brand-50 pt-3">
         <div className="min-w-0">
           <p className="truncate text-sm font-bold text-brand-900">
-            {seller?.shop_name || 'GrainLink farmer'}
+            {sellerDisplayName(seller)}
           </p>
           <div className="mt-0.5">
             <StarRating value={ratingAvg} count={ratingCount} size="sm" />

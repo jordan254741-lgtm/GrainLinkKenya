@@ -11,10 +11,11 @@ import {
 } from '../components/Icons.jsx'
 import StarRating from '../components/StarRating.jsx'
 import PriceVsAverage from '../components/PriceVsAverage.jsx'
-import { grainInfo } from '../lib/constants.js'
+import { ErrorCard, LoadingCard } from '../components/AsyncState.jsx'
+import { grainInfo, sellerDisplayName } from '../lib/constants.js'
 import { formatDate, formatKES, formatQty } from '../lib/format.js'
 import { average7DayPrice, calculateOrderTotals } from '../lib/pricing.js'
-import { findListing, findProfile, useStore } from '../lib/store.js'
+import { findListing, findProfile, useStore } from '../lib/data.jsx'
 
 const PRESET_QUANTITIES = [50, 100, 250, 500, 1000]
 
@@ -37,6 +38,20 @@ export default function ListingDetail() {
     listing ? String(initialQuantity(Number(listing.quantity_kg))) : '1',
   )
   const [qtyError, setQtyError] = useState('')
+
+  if (state.loading) {
+    return <LoadingCard label="Loading listing..." />
+  }
+
+  if (state.error) {
+    return (
+      <ErrorCard
+        message={state.error}
+        onRetry={() => state.refresh()}
+        title="Could not load this listing"
+      />
+    )
+  }
 
   if (!listing) {
     return (
@@ -125,7 +140,7 @@ export default function ListingDetail() {
           <p>
             Listing posted! Your grain is now visible to buyers in the market.
             <span className="block text-xs font-medium text-brand-700">
-              Demo tip: this seller is new, so they have no ratings yet.
+              New sellers start with no ratings yet — ratings appear after delivered orders.
             </span>
           </p>
         </div>
@@ -212,11 +227,11 @@ export default function ListingDetail() {
             <div className="mt-3 flex items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-3">
                 <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand-100 text-base font-extrabold text-brand-800">
-                  {(seller?.shop_name || 'GL').slice(0, 2).toUpperCase()}
+                  {sellerDisplayName(seller).slice(0, 2).toUpperCase()}
                 </div>
                 <div className="min-w-0">
                   <p className="truncate text-base font-extrabold text-brand-900">
-                    {seller?.shop_name || 'GrainLink farmer'}
+                    {sellerDisplayName(seller)}
                   </p>
                   <p className="text-sm text-slate-500">{seller?.location || listing.location}</p>
                 </div>
